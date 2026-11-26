@@ -65,6 +65,25 @@ def _explain_query(connection, q, params):
     return None
 
 
+def _display_query(connection, q, params, fallback):
+    """
+    The query as text for display, with its parameters as the database receives them.
+
+    A backend that can compose a query with its parameters (``compose_sql``, PostgreSQL
+    on Django 4.2 and later) gives SQL that runs as shown. ``str()`` of a parameter
+    does not: psycopg 3 wraps JSON values in ``Jsonb``, whose ``str()`` is
+    ``Jsonb({...})``. Other backends, and a composition that fails, keep ``fallback``.
+    """
+    compose_sql = getattr(connection.ops, 'compose_sql', None)
+    if compose_sql is None:
+        return fallback
+    try:
+        return compose_sql(q, params)
+    except Exception:  # noqa: BLE001 - display only; the query itself still runs
+        Logger.debug('Could not compose the query for display', exc_info=True)
+        return fallback
+
+
 def execute_sql(self, *args, **kwargs):
     """wrapper around real execute_sql in order to extract information"""
 
@@ -91,7 +110,7 @@ def execute_sql(self, *args, **kwargs):
     if _should_wrap(sql_query):
         tb = ''.join(reversed(traceback.format_stack()))
         query_dict = {
-            'query': sql_query,
+            'query': _display_query(self.connection, q, params, sql_query),
             'start_time': timezone.now(),
             'traceback': tb
         }

@@ -154,3 +154,39 @@ class TestCollectorInteraction(BaseTestCase):
         execute_sql(sql)
         self.assertNotIn(prefix, params)
         self.assertFalse(mock_cursor.execute.called)
+
+
+class TestDisplayQuery(BaseTestCase):
+    def call_with_compose_sql(self, compose_sql):
+        DataCollector().configure(request=Request())
+        delete_all_models(SQLQuery)
+        mock_sql_query, _ = mock_sql(_simple_mock_query_params)
+        mock_sql_query.connection.ops = NonCallableMock(
+            spec_set=['explain_query_prefix', 'compose_sql'],
+            explain_query_prefix=Mock(return_value=''),
+            compose_sql=compose_sql,
+        )
+        execute_sql(mock_sql_query)
+        return list(DataCollector().queries.values())[0]['query']
+
+    def test_query_composed_by_the_backend(self):
+        compose_sql = Mock(return_value="SELECT * FROM table_name WHERE column1 = 'asdf'")
+        query = self.call_with_compose_sql(compose_sql)
+        compose_sql.assert_called_once_with(_simple_mock_query_sql, _simple_mock_query_params)
+        self.assertEqual(query, "SELECT * FROM table_name WHERE column1 = 'asdf'")
+
+    def test_query_falls_back_when_composing_fails(self):
+        query = self.call_with_compose_sql(Mock(side_effect=ValueError('cannot adapt')))
+        self.assertEqual(query, _simple_mock_query_sql % _simple_mock_query_params)
+
+    def test_query_not_composed_without_a_request(self):
+        DataCollector().configure(request=None)
+        mock_sql_query, _ = mock_sql(_simple_mock_query_params)
+        compose_sql = Mock()
+        mock_sql_query.connection.ops = NonCallableMock(
+            spec_set=['explain_query_prefix', 'compose_sql'],
+            explain_query_prefix=Mock(return_value=''),
+            compose_sql=compose_sql,
+        )
+        execute_sql(mock_sql_query)
+        compose_sql.assert_not_called()
